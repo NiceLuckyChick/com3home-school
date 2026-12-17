@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Com3home - 시간표 및 급식</title>
+  <title>Com3School</title>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json">
@@ -38,27 +38,11 @@
       transition: background-color 0.2s ease;
     }
 
-    @media (min-width: 768px) {
-      body { padding: 30px 20px; align-items: flex-start; }
-      .app-container {
-        max-width: 1000px; 
-        min-height: auto; 
-        border-radius: 20px; 
-        box-shadow: 0 10px 40px rgba(0,0,0,0.08);
-      }
-      .period-list-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-      .period-card { margin-bottom: 0 !important; }
-      .grid-table th { padding: 14px 10px !important; font-size: 14px !important; }
-      .grid-table td { padding: 16px 10px !important; }
-      .grid-subject { font-size: 15px !important; }
-      .grid-teacher { font-size: 12px !important; }
-      .dish-list { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-    }
-
-    .header { padding: 22px 20px 14px; display: flex; justify-content: space-between; align-items: flex-end; }
-    .header-left h1 { font-size: 20px; font-weight: 800; color: inherit; }
+    .header { padding: 22px 20px 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+    .header-left { min-width: 0; }
+    .header-left h1 { font-size: 20px; font-weight: 800; color: inherit; word-break: keep-all; }
     .header-left p { font-size: 13px; color: #64748B; font-weight: 600; margin-top: 3px; }
-    .header-right { display: flex; gap: 6px; align-items: center; }
+    .header-right { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
     
     .text-btn {
       background: #F1F5F9; 
@@ -70,6 +54,8 @@
       font-weight: 700; 
       cursor: pointer; 
       transition: all 0.2s ease;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .text-btn:hover { background: #E2E8F0; }
 
@@ -215,7 +201,7 @@
     .form-group label { display: block; font-size: 12px; font-weight: 700; color: #64748B; margin-bottom: 5px; }
     .form-control { width: 100%; padding: 10px 12px; border: 1px solid #CBD5E1; border-radius: 8px; font-size: 14px; outline: none; }
     .search-box { display: flex; gap: 6px; }
-    .search-btn { background: #4F46E5; color: #fff; border: none; border-radius: 8px; padding: 0 14px; font-weight: 700; cursor: pointer; }
+    .search-btn { background: #4F46E5; color: #fff; border: none; border-radius: 8px; padding: 0 14px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
     .school-list { max-height: 120px; overflow-y: auto; border: 1px solid #E2E8F0; border-radius: 8px; margin-top: 6px; display: none; }
     .school-item { padding: 9px; font-size: 13px; border-bottom: 1px solid #F1F5F9; cursor: pointer; }
     .school-item:hover { background: #EEF2FF; color: #4F46E5; font-weight: 700; }
@@ -285,6 +271,350 @@
     }
     body.dark .ai-summary-text {
       color: #CBD5E1;
+    }
+
+    /* 태블릿 및 PC 레이아웃 (모바일 < 768px 기존 디자인 유지) */
+    @media (min-width: 768px) {
+      body {
+        display: block;
+        background-color: #FFFFFF;
+        padding: 0;
+      }
+
+      .app-container {
+        max-width: 1160px;
+        width: 100%;
+        min-height: 100vh;
+        margin: 0 auto;
+        padding: 0 28px;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      .header {
+        padding: 28px 0 18px;
+        margin-bottom: 18px;
+        border-bottom: 1px solid #E2E8F0;
+        align-items: center;
+      }
+      .header-left h1 {
+        font-size: 22px;
+        letter-spacing: -0.02em;
+      }
+      .header-left p {
+        font-size: 14px;
+        margin-top: 4px;
+      }
+      .header-right {
+        gap: 8px;
+      }
+      .text-btn {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 6px;
+        padding: 8px 13px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .text-btn:hover {
+        background: #F8FAFC;
+      }
+
+      .tabs {
+        margin: 0 0 20px;
+        padding: 0;
+        gap: 24px;
+        background: transparent;
+        border-radius: 0;
+        border-bottom: 1px solid #E2E8F0;
+        justify-content: flex-start;
+      }
+      .tab-btn {
+        flex: 0 0 auto;
+        padding: 10px 4px;
+        border-radius: 0;
+        font-size: 15px;
+        font-weight: 600;
+        border-bottom: 2px solid transparent;
+        margin-bottom: -1px;
+      }
+      .tab-btn.active {
+        background: transparent;
+        color: #4F46E5;
+        border-bottom-color: #4F46E5;
+        box-shadow: none;
+        font-weight: 700;
+      }
+
+      .weekday-bar {
+        margin: 0 0 18px;
+        gap: 8px;
+        max-width: 420px;
+      }
+      .weekday-chip {
+        background: #FFFFFF;
+        border-color: #E2E8F0;
+        border-radius: 6px;
+        padding: 8px 0;
+        font-size: 13px;
+      }
+      .weekday-chip.active {
+        box-shadow: none;
+      }
+
+      .view-toggle-bar {
+        margin: 0 0 14px;
+      }
+      .view-title {
+        font-size: 16px;
+        font-weight: 700;
+      }
+      .toggle-btn {
+        border-radius: 6px;
+        padding: 7px 14px;
+        font-size: 13px;
+        border: 1px solid #C7D2FE;
+      }
+
+      .content-area {
+        padding: 0 0 32px;
+      }
+
+      /* PC 주간 전체 시간표: 평면적인 1px 격자 표 */
+      .grid-table {
+        border-radius: 6px;
+        border: 1px solid #E2E8F0;
+        table-layout: fixed;
+      }
+      .grid-table th {
+        padding: 12px 10px;
+        font-size: 13px;
+        background: #F8FAFC;
+        border-bottom: 1px solid #E2E8F0;
+        border-right: 1px solid #E2E8F0;
+      }
+      .grid-table th:first-child,
+      .grid-table td:first-child {
+        width: 64px;
+      }
+      .grid-table th:last-child,
+      .grid-table td:last-child {
+        border-right: none;
+      }
+      .grid-table td {
+        padding: 14px 10px;
+        height: 76px;
+        border: 1px solid #E2E8F0;
+      }
+      .grid-subject {
+        font-size: 15px;
+      }
+      .grid-teacher {
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .grid-table td.grid-changed {
+        background-color: #FFFBEB !important;
+        border: 1px solid #E2E8F0 !important;
+        box-shadow: inset 0 0 0 1.5px #F59E0B;
+      }
+
+      /* PC 일간 시간표: 카드 반복 대신 1px 구분선 기반 평면 리스트 */
+      .period-list-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+        border: 1px solid #E2E8F0;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #FFFFFF;
+      }
+      .period-card {
+        border: none;
+        border-bottom: 1px solid #E2E8F0;
+        border-radius: 0;
+        padding: 13px 18px;
+        margin-bottom: 0;
+      }
+      .period-card:last-child {
+        border-bottom: none;
+      }
+      .period-card:hover {
+        background-color: #F8FAFC;
+      }
+      .period-card.is-changed {
+        border: none !important;
+        border-bottom: 1px solid #FDE68A !important;
+        border-left: 3px solid #F59E0B !important;
+        padding-left: 15px;
+        background-color: #FFFBEB !important;
+      }
+      .period-card.is-changed:last-child {
+        border-bottom: none !important;
+      }
+      .period-left {
+        gap: 20px;
+      }
+      .period-badge {
+        min-width: 64px;
+        border-radius: 4px;
+        padding: 5px 10px;
+        background: #F1F5F9;
+        flex-shrink: 0;
+      }
+      .subject-info {
+        display: grid;
+        grid-template-columns: minmax(140px, 1fr) auto;
+        align-items: center;
+        column-gap: 16px;
+        row-gap: 3px;
+        min-width: 0;
+      }
+      .subject-info h3 {
+        grid-column: 1;
+        grid-row: 1;
+        font-size: 15px;
+      }
+      .teacher-badge {
+        grid-column: 2;
+        grid-row: 1;
+        margin-top: 0;
+        font-size: 13px;
+        justify-self: end;
+      }
+      .original-prev-info {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-top: 2px;
+      }
+      .changed-badge {
+        border-radius: 4px;
+      }
+
+      /* PC 급식표: 그림자 제거 및 평면 정돈 */
+      .meal-card {
+        border-radius: 6px;
+        border: 1px solid #E2E8F0;
+        padding: 24px;
+        box-shadow: none;
+      }
+      .meal-tag {
+        border-radius: 4px;
+      }
+      .ai-summary-box {
+        border-radius: 6px;
+        padding: 14px 16px;
+        margin-bottom: 20px;
+      }
+      .ai-badge {
+        border-radius: 4px;
+      }
+      .dish-list {
+        display: grid !important;
+        grid-template-columns: repeat(2, 1fr);
+        column-gap: 28px;
+        row-gap: 0;
+      }
+      .dish-item {
+        padding: 10px 4px;
+        border-bottom: 1px solid #F1F5F9;
+      }
+
+      .footer {
+        padding: 18px 0 28px;
+        border-top: 1px solid #E2E8F0;
+      }
+
+      .modal-overlay {
+        position: fixed;
+      }
+      .modal {
+        max-width: 420px;
+        border-radius: 8px;
+        border: 1px solid #E2E8F0;
+      }
+
+      /* PC 다크모드 평면 스타일 */
+      body.dark {
+        background-color: #0F172A;
+      }
+      body.dark .app-container {
+        background: #0F172A;
+        box-shadow: none;
+      }
+      body.dark .header {
+        border-bottom-color: #334155;
+      }
+      body.dark .text-btn {
+        background: #1E293B;
+        border-color: #334155;
+      }
+      body.dark .text-btn:hover {
+        background: #334155;
+      }
+      body.dark .tabs {
+        background: transparent;
+        border-bottom-color: #334155;
+      }
+      body.dark .tab-btn.active {
+        background: transparent;
+        color: #818CF8;
+        border-bottom-color: #818CF8;
+      }
+      body.dark .weekday-chip {
+        background: #1E293B;
+        border-color: #334155;
+      }
+      body.dark .grid-table {
+        border-color: #334155;
+        background: #1E293B;
+      }
+      body.dark .grid-table th {
+        background: #1E293B;
+        border-color: #334155;
+      }
+      body.dark .grid-table td {
+        border-color: #334155;
+      }
+      body.dark .grid-table td.grid-changed {
+        background-color: #261E0E !important;
+        border-color: #334155 !important;
+        box-shadow: inset 0 0 0 1.5px #D97706;
+      }
+      body.dark .period-list-grid {
+        background: #1E293B;
+        border-color: #334155;
+      }
+      body.dark .period-card {
+        border-bottom-color: #334155;
+      }
+      body.dark .period-card:hover {
+        background-color: #263348;
+      }
+      body.dark .period-card.is-changed {
+        border-bottom-color: #92400E !important;
+        border-left: 3px solid #F59E0B !important;
+        background-color: #261E0E !important;
+      }
+      body.dark .meal-card {
+        background: #1E293B;
+        border-color: #334155;
+      }
+      body.dark .dish-item {
+        border-bottom-color: #334155;
+      }
+      body.dark .footer {
+        border-top-color: #334155;
+      }
+      body.dark .modal {
+        border-color: #334155;
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .app-container {
+        padding: 0 40px;
+      }
     }
   </style>
 </head>
