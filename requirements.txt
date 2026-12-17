@@ -1,5 +1,5 @@
 fastapi
 uvicorn
-pycomcigan>=1.4.3
+pycomcigan>=1.5.0
 requests
-pycryptodomex
+pycryptodomex>=3.23,<4

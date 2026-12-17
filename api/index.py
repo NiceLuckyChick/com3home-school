@@ -1,8 +1,12 @@
+from pathlib import Path
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pycomcigan import TimeTable, get_school_code
 import requests
 import re
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
 
 app = FastAPI()
 
@@ -12,6 +16,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.get("/")
+def serve_index():
+    return FileResponse(ROOT_DIR / "index.html")
+
+@app.get("/manifest.json")
+def serve_manifest():
+    return FileResponse(ROOT_DIR / "manifest.json")
 
 def format_teacher_name(name: str) -> str:
     if not name:
@@ -109,17 +121,16 @@ def get_timetable(
         return {"error": "학교 정보가 없습니다.", "data": []}
 
     sc_code = int(comciganCode) if comciganCode and comciganCode.isdigit() else 0
-    loc_code = int(localCode) if localCode and localCode.isdigit() else 0
 
     try:
-        # 💡 [핵심] 동명 학교 충돌(RuntimeError) 방지를 위해 local_code와 school_code를 명시적으로 전달!
-        tt = TimeTable(school_name=target, local_code=loc_code, school_code=sc_code, week_num=0)
-    except Exception:
-        try:
-            # 예외 발생 시 학교명만으로 재시도
+        # pycomcigan 1.5.0+ / 최신 컴시간에서는 row[0](localCode)가 요청마다 동적으로 바뀌는
+        # 열 계산용 값으로 쓰이므로, 고유 학교 식별에는 school_code만 전달한다.
+        if sc_code > 0:
+            tt = TimeTable(school_name=target, school_code=sc_code, week_num=0)
+        else:
             tt = TimeTable(school_name=target, week_num=0)
-        except Exception as e:
-            return {"error": str(e), "data": []}
+    except Exception as e:
+        return {"error": str(e), "data": []}
 
     try:
         class_schedule = tt.timetable[grade][classNum]
@@ -130,15 +141,16 @@ def get_timetable(
             try:
                 day_periods = class_schedule[day]
                 for item in day_periods:
-                    sub_text = item.subject.strip() if getattr(item, 'subject', None) else "수업 없음"
+                    raw_sub = (getattr(item, 'subject', None) or "").strip()
+                    sub_text = raw_sub if raw_sub else "수업 없음"
                     teacher_text = format_teacher_name(getattr(item, 'teacher', ''))
-                    is_changed = getattr(item, 'replaced', False)
+                    is_changed = bool(getattr(item, 'replaced', False))
                     period_num = getattr(item, 'period', 0)
 
                     original_info = None
                     if is_changed and hasattr(item, 'original') and item.original:
                         orig = item.original
-                        orig_sub = getattr(orig, 'subject', '').strip() if getattr(orig, 'subject', None) else ""
+                        orig_sub = (getattr(orig, 'subject', None) or "").strip()
                         orig_teacher = format_teacher_name(getattr(orig, 'teacher', ''))
                         original_info = {
                             "period": getattr(orig, 'period', 0),
@@ -159,6 +171,8 @@ def get_timetable(
             week_data.append(day_list)
 
         return {"source": "live", "data": week_data}
+    except (KeyError, IndexError):
+        return {"error": "해당 학년/반의 시간표를 찾을 수 없습니다.", "data": []}
     except Exception as e:
         return {"error": str(e), "data": []}
 

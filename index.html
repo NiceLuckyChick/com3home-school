@@ -480,14 +480,44 @@
   }
 
   async function searchSchool() {
-    const query = document.getElementById('schoolInput').value;
+    const query = document.getElementById('schoolInput').value.trim();
     const listEl = document.getElementById('schoolList');
+    if (query.length < 2) {
+      listEl.innerHTML = '<div style="padding: 9px; font-size: 12px; color:#94A3B8;">학교명을 2글자 이상 입력해주세요.</div>';
+      listEl.style.display = 'block';
+      return;
+    }
+
     listEl.innerHTML = '<div style="padding: 9px; font-size: 12px; color:#94A3B8;">검색 중...</div>';
     listEl.style.display = 'block';
 
     try {
       const res = await fetch(`/api/search-school?name=${encodeURIComponent(query)}`);
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        data = null;
+      }
+
+      if (!res.ok || !data) {
+        const errDiv = document.createElement('div');
+        errDiv.style.cssText = 'padding: 9px; font-size: 12px; color:#ef4444;';
+        const detail = (data && (data.error || data.detail)) ? `: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)}` : '';
+        errDiv.textContent = `검색 실패 (HTTP ${res.status})${detail}`;
+        listEl.replaceChildren(errDiv);
+        return;
+      }
+
+      if (data.error) {
+        const errDiv = document.createElement('div');
+        errDiv.style.cssText = 'padding: 9px; font-size: 12px; color:#ef4444;';
+        errDiv.textContent = `검색 오류: ${data.error}`;
+        listEl.replaceChildren(errDiv);
+        return;
+      }
+
       if (!data.list || data.list.length === 0) {
         listEl.innerHTML = '<div style="padding: 9px; font-size: 12px; color:#94A3B8;">검색 결과가 없습니다.</div>';
         return;
@@ -503,7 +533,10 @@
       listEl.innerHTML = html;
       window.searchResultList = data.list;
     } catch (e) {
-      listEl.innerHTML = '<div style="padding: 9px; font-size: 12px; color:#ef4444;">검색 실패</div>';
+      const errDiv = document.createElement('div');
+      errDiv.style.cssText = 'padding: 9px; font-size: 12px; color:#ef4444;';
+      errDiv.textContent = `검색 실패 (${e && e.message ? e.message : 'API 서버 연결 불가'})`;
+      listEl.replaceChildren(errDiv);
     }
   }
 
