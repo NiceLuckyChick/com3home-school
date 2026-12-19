@@ -734,6 +734,11 @@
   const timetableStorageKey = 'com3home_timetable_weeks_v1';
   const timetableCacheAge = 5 * 60 * 1000;
   let mealCacheByDay = {};
+  let mealRequestsByDay = {};
+  let mealGeneration = 0;
+  let mealConfigKey = '';
+  const mealStorageKey = 'com3home_meal_weeks_v1';
+  const mealCacheAge = 5 * 60 * 1000;
 
   const dayNames = ['월', '화', '수', '목', '금'];
 
@@ -785,7 +790,7 @@
     return getWeekMonday(week).toISOString().slice(0, 10);
   }
 
-  function getWeekDate(dayIdx, week = mainTab === 'timetable' ? selectedWeek : 'current') {
+  function getWeekDate(dayIdx, week = selectedWeek) {
     const target = getWeekMonday(week);
     target.setUTCDate(target.getUTCDate() + dayIdx);
     const month = target.getUTCMonth() + 1;
@@ -800,9 +805,9 @@
 
   function updateWeekControls() {
     const timetable = mainTab === 'timetable';
-    const week = timetable ? selectedWeek : 'current';
+    const week = selectedWeek;
     const today = getSchoolToday().getUTCDay();
-    document.getElementById('weekSelector').hidden = !timetable;
+    document.getElementById('weekSelector').setAttribute('aria-label', timetable ? '시간표 주차 선택' : '급식표 주차 선택');
     document.querySelectorAll('.week-chip').forEach(button => {
       const active = button.dataset.week === selectedWeek;
       button.classList.toggle('active', active);
@@ -970,7 +975,7 @@
 
     updateHeaderUI();
     closeModal();
-    mealCacheByDay = {};
+    resetMealCache();
     if (previousTimetableConfig !== getTimetableConfigKey()) resetTimetableCache();
     tempSelectedSchool = null;
     loadTimetable();
@@ -1010,7 +1015,11 @@
   function selectWeek(week) {
     if (week !== 'current' && week !== 'next') return;
     selectedWeek = week;
-    renderTimetableUI();
+    if (mainTab === 'timetable') renderTimetableUI();
+    else {
+      updateWeekControls();
+      loadMealByDay(selectedDayIdx);
+    }
   }
 
   function selectDay(dayIdx) {
@@ -1290,38 +1299,109 @@
     return { summary: summaryText, score: score };
   }
 
+  function getMealConfigKey() {
+    return JSON.stringify([getTimetableConfigKey(), userConfig.officeCode, userConfig.schoolCode]);
+  }
+
+  function resetMealCache() {
+    mealGeneration++;
+    mealConfigKey = '';
+    mealCacheByDay = {};
+    mealRequestsByDay = {};
+    try { localStorage.removeItem(mealStorageKey); } catch (_) {}
+  }
+
+  function initializeMealCache() {
+    const config = getMealConfigKey();
+    if (mealConfigKey === config) return;
+    mealGeneration++;
+    mealConfigKey = config;
+    mealCacheByDay = {};
+    mealRequestsByDay = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(mealStorageKey) || 'null');
+      if (!saved || saved.config !== config || !saved.days) return;
+      for (const week of ['current', 'next']) {
+        for (let day = 0; day < 5; day++) {
+          const key = getWeekDate(day, week).ymd;
+          const entry = saved.days[key];
+          const age = entry ? Date.now() - entry.fetchedAt : Infinity;
+          if (entry && Array.isArray(entry.data?.dishes) && age >= 0 && age < mealCacheAge) {
+            mealCacheByDay[key] = entry;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  function saveMealCache() {
+    const days = {};
+    for (const week of ['current', 'next']) {
+      for (let day = 0; day < 5; day++) {
+        const key = getWeekDate(day, week).ymd;
+        const entry = mealCacheByDay[key];
+        if (entry && Date.now() - entry.fetchedAt < mealCacheAge) days[key] = entry;
+      }
+    }
+    try { localStorage.setItem(mealStorageKey, JSON.stringify({ config: mealConfigKey, days })); } catch (_) {}
+  }
+
   async function loadMealByDay(dayIdx) {
     const box = document.getElementById('contentBox');
-    const targetDateInfo = getWeekDate(dayIdx);
-    const config = getTimetableConfigKey();
+    const week = selectedWeek;
+    const targetDateInfo = getWeekDate(dayIdx, week);
+    initializeMealCache();
+    const config = getMealConfigKey();
+    const generation = mealGeneration;
     const stillSelected = () => mainTab === 'meal' && selectedDayIdx === dayIdx &&
-      getTimetableConfigKey() === config;
+      selectedWeek === week && getWeekDate(dayIdx, selectedWeek).ymd === targetDateInfo.ymd &&
+      mealGeneration === generation && getMealConfigKey() === config;
 
     document.getElementById('viewTitle').innerText = `${targetDateInfo.display} (${dayNames[dayIdx]}) 급식표`;
+    updateWeekControls();
 
-    const chips = document.querySelectorAll('.weekday-chip');
-    chips.forEach((c, idx) => {
-      c.classList.toggle('active', idx === dayIdx);
-    });
-
-    if (mealCacheByDay[targetDateInfo.ymd]) {
-      renderMealCard(mealCacheByDay[targetDateInfo.ymd], targetDateInfo);
+    if (!userConfig.comciganCode && !userConfig.schoolName) {
+      box.innerHTML = '<div class="empty">설정에서 학교를 먼저 지정해주세요.</div>';
       return;
     }
 
-    box.innerHTML = '<div class="empty">나이스 급식 정보를 불러오는 중입니다...</div>';
+    const cached = mealCacheByDay[targetDateInfo.ymd];
+    if (cached && Date.now() - cached.fetchedAt < mealCacheAge) {
+      renderMealCard(cached.data, targetDateInfo);
+      return;
+    }
+    delete mealCacheByDay[targetDateInfo.ymd];
 
+    box.innerHTML = '<div class="empty">나이스 급식 정보를 불러오는 중입니다...</div>';
+    const key = targetDateInfo.ymd;
+    if (!mealRequestsByDay[key]) {
+      const params = new URLSearchParams({
+        officeCode: userConfig.officeCode || '', schoolCode: userConfig.schoolCode || '',
+        schoolName: userConfig.schoolName || '', ymd: key
+      });
+      mealRequestsByDay[key] = (async () => {
+        const res = await fetch(`/api/meal?${params}`);
+        const json = await res.json();
+        if (!res.ok || json.error || !json.data || !Array.isArray(json.data.dishes)) {
+          throw new Error('급식 정보를 불러오지 못했습니다.');
+        }
+        if (generation === mealGeneration && getMealConfigKey() === config) {
+          mealCacheByDay[key] = { data: json.data, fetchedAt: Date.now() };
+          saveMealCache();
+        }
+        return json.data;
+      })();
+    }
+    const request = mealRequestsByDay[key];
     try {
-      const url = `/api/meal?officeCode=${userConfig.officeCode}&schoolCode=${userConfig.schoolCode}&schoolName=${encodeURIComponent(userConfig.schoolName)}&ymd=${targetDateInfo.ymd}`;
-      const res = await fetch(url);
-      const json = await res.json();
-      if (!res.ok || json.error) throw new Error('급식 정보를 불러오지 못했습니다.');
-      if (getTimetableConfigKey() !== config) return;
-      const meal = json.data;
-      mealCacheByDay[targetDateInfo.ymd] = meal;
+      const meal = await request;
       if (stillSelected()) renderMealCard(meal, targetDateInfo);
     } catch (e) {
-      if (stillSelected()) box.innerHTML = '<div class="empty">급식 정보를 불러오지 못했습니다.</div>';
+      if (stillSelected()) {
+        box.innerHTML = '<div class="empty">급식 정보를 불러오지 못했습니다.<br><button type="button" class="toggle-btn" onclick="loadMealByDay(selectedDayIdx)">다시 시도</button></div>';
+      }
+    } finally {
+      if (generation === mealGeneration && mealRequestsByDay[key] === request) delete mealRequestsByDay[key];
     }
   }
 
