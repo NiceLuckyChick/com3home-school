@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Com3School</title>
+  <title>Com3home - 시간표 및 급식</title>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json">
@@ -66,7 +66,20 @@
     }
     .tab-btn.active { background: #FFFFFF; color: #4F46E5; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
 
+    .week-selector { display: flex; gap: 6px; margin: 0 20px 10px; }
+    .week-selector[hidden] { display: none; }
+    .week-chip {
+      flex: 1; padding: 9px 8px; border: 1px solid #E2E8F0; border-radius: 10px;
+      background: #F8FAFC; color: #64748B; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .week-chip.active { background: #4F46E5; color: #FFFFFF; border-color: #4F46E5; }
+    .week-range { display: block; margin-top: 2px; font-size: 11px; font-weight: 500; }
     .weekday-bar { display: flex; justify-content: space-between; margin: 0 20px 12px; gap: 6px; }
+    .weekday-date { display: block; margin-top: 2px; font-size: 10px; font-weight: 500; }
+    .week-notice { margin: 0 20px 10px; color: #64748B; font-size: 12px; }
+    .week-notice[hidden] { display: none; }
+    body.dark .week-chip:not(.active) { background: #1E293B; color: #94A3B8; border-color: #475569; }
+    body.dark .week-notice { color: #94A3B8; }
     .weekday-chip {
       flex: 1; padding: 9px 0; border: 1px solid #E2E8F0; background: #F8FAFC; border-radius: 10px;
       font-size: 13px; font-weight: 700; color: #64748B; cursor: pointer; text-align: center;
@@ -346,6 +359,11 @@
         font-weight: 700;
       }
 
+      .week-selector {
+        margin: 0 0 10px;
+        max-width: 420px;
+      }
+      .week-notice { margin: 0 0 10px; }
       .weekday-bar {
         margin: 0 0 18px;
         gap: 8px;
@@ -638,6 +656,15 @@
     <button class="tab-btn" id="tabMeal" onclick="switchMainTab('meal')">급식표</button>
   </div>
 
+  <div class="week-selector" id="weekSelector" role="group" aria-label="시간표 주차 선택">
+    <button type="button" class="week-chip active" data-week="current" aria-pressed="true" onclick="selectWeek('current')">
+      이번 주<span class="week-range"></span>
+    </button>
+    <button type="button" class="week-chip" data-week="next" aria-pressed="false" onclick="selectWeek('next')">
+      다음 주<span class="week-range"></span>
+    </button>
+  </div>
+
   <div class="weekday-bar" id="weekdayBar">
     <button class="weekday-chip" onclick="selectDay(0)">월</button>
     <button class="weekday-chip" onclick="selectDay(1)">화</button>
@@ -650,6 +677,8 @@
     <span class="view-title" id="viewTitle">월요일 시간표</span>
     <button class="toggle-btn" id="toggleViewBtn" onclick="toggleWeekGrid()">주간 전체</button>
   </div>
+
+  <div class="week-notice" id="weekNotice" role="status" hidden></div>
 
   <div class="content-area">
     <div id="contentBox">
@@ -695,7 +724,15 @@
   let mainTab = 'timetable';
   let selectedDayIdx = 0;
   let isGridView = window.innerWidth >= 768;
-  let weekData = null;
+  let selectedWeek = 'current';
+  let weekCache = {};
+  let weekRequests = {};
+  let weekErrors = {};
+  let timetableConfigKey = '';
+  let timetableGeneration = 0;
+  let lastWeekStart = '';
+  const timetableStorageKey = 'com3home_timetable_weeks_v1';
+  const timetableCacheAge = 5 * 60 * 1000;
   let mealCacheByDay = {};
 
   const dayNames = ['월', '화', '수', '목', '금'];
@@ -732,35 +769,62 @@
     applyTheme(!isCurrentlyDark);
   }
 
-  function getWeekDate(dayIdx) {
-    const now = new Date();
-    const currentDay = now.getDay();
-    const distanceToMonday = (currentDay === 0 ? -6 : 1) - currentDay;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + distanceToMonday);
-    const target = new Date(monday);
-    target.setDate(monday.getDate() + dayIdx);
+  // 한국 날짜를 UTC 날짜로 표현해 기기 시간대와 일광 절약 시간의 영향을 피한다.
+  function getSchoolToday() {
+    const now = new Date(Date.now() + 9 * 60 * 60 * 1000);
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  }
 
-    const y = target.getFullYear();
-    const m = String(target.getMonth() + 1).padStart(2, '0');
-    const d = String(target.getDate()).padStart(2, '0');
+  function getWeekMonday(week = 'current') {
+    const monday = getSchoolToday();
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 + (week === 'next' ? 7 : 0));
+    return monday;
+  }
 
+  function getWeekStart(week = 'current') {
+    return getWeekMonday(week).toISOString().slice(0, 10);
+  }
+
+  function getWeekDate(dayIdx, week = mainTab === 'timetable' ? selectedWeek : 'current') {
+    const target = getWeekMonday(week);
+    target.setUTCDate(target.getUTCDate() + dayIdx);
+    const month = target.getUTCMonth() + 1;
+    const day = target.getUTCDate();
     return {
-      ymd: `${y}${m}${d}`,
-      display: `${target.getMonth() + 1}월 ${target.getDate()}일`,
-      fullDisplay: `${target.getFullYear()}년 ${target.getMonth() + 1}월 ${target.getDate()}일 (${dayNames[dayIdx]}요일)`
+      ymd: target.toISOString().slice(0, 10).replaceAll('-', ''),
+      short: `${month}/${day}`,
+      display: `${month}월 ${day}일`,
+      fullDisplay: `${target.getUTCFullYear()}년 ${month}월 ${day}일 (${dayNames[dayIdx]}요일)`
     };
   }
 
+  function updateWeekControls() {
+    const timetable = mainTab === 'timetable';
+    const week = timetable ? selectedWeek : 'current';
+    const today = getSchoolToday().getUTCDay();
+    document.getElementById('weekSelector').hidden = !timetable;
+    document.querySelectorAll('.week-chip').forEach(button => {
+      const active = button.dataset.week === selectedWeek;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+      const start = getWeekDate(0, button.dataset.week);
+      const end = getWeekDate(4, button.dataset.week);
+      button.querySelector('.week-range').textContent = `${start.short} – ${end.short}`;
+    });
+    document.querySelectorAll('.weekday-chip').forEach((chip, idx) => {
+      const date = getWeekDate(idx, week);
+      chip.innerHTML = `${dayNames[idx]}<span class="weekday-date">${date.short}</span>`;
+      chip.classList.toggle('active', idx === selectedDayIdx && !(timetable && isGridView));
+      chip.classList.toggle('is-today', week === 'current' && today === idx + 1);
+      chip.setAttribute('aria-pressed', String(idx === selectedDayIdx && !(timetable && isGridView)));
+    });
+  }
+
   function initToday() {
-    const today = new Date().getDay();
-    if (today >= 1 && today <= 5) {
-      selectedDayIdx = today - 1;
-      const chips = document.querySelectorAll('.weekday-chip');
-      if (chips[selectedDayIdx]) chips[selectedDayIdx].classList.add('is-today');
-    } else {
-      selectedDayIdx = 0;
-    }
+    const today = getSchoolToday().getUTCDay();
+    selectedDayIdx = today >= 1 && today <= 5 ? today - 1 : 0;
+    document.getElementById('toggleViewBtn').innerText = isGridView ? '일간 보기' : '주간 전체';
+    updateWeekControls();
   }
 
   async function loadInitialConfig() {
@@ -877,6 +941,7 @@
   }
 
   function saveSettings() {
+    const previousTimetableConfig = getTimetableConfigKey();
     const grade = document.getElementById('gradeInput').value;
     const classNum = document.getElementById('classInput').value;
 
@@ -906,8 +971,10 @@
     updateHeaderUI();
     closeModal();
     mealCacheByDay = {};
-    if (mainTab === 'timetable') loadTimetable();
-    else loadMealByDay(selectedDayIdx);
+    if (previousTimetableConfig !== getTimetableConfigKey()) resetTimetableCache();
+    tempSelectedSchool = null;
+    loadTimetable();
+    if (mainTab === 'meal') loadMealByDay(selectedDayIdx);
   }
 
   function shareClassLink() {
@@ -933,9 +1000,17 @@
       document.getElementById('weekdayBar').style.display = isGridView ? 'none' : 'flex';
       renderTimetableUI();
     } else {
+      document.getElementById('weekNotice').hidden = true;
+      updateWeekControls();
       document.getElementById('weekdayBar').style.display = 'flex';
       loadMealByDay(selectedDayIdx);
     }
+  }
+
+  function selectWeek(week) {
+    if (week !== 'current' && week !== 'next') return;
+    selectedWeek = week;
+    renderTimetableUI();
   }
 
   function selectDay(dayIdx) {
@@ -944,7 +1019,10 @@
     document.getElementById('toggleViewBtn').innerText = '주간 전체';
     document.getElementById('weekdayBar').style.display = 'flex';
     if (mainTab === 'timetable') renderTimetableUI();
-    else loadMealByDay(selectedDayIdx);
+    else {
+      updateWeekControls();
+      loadMealByDay(selectedDayIdx);
+    }
   }
 
   function toggleWeekGrid() {
@@ -954,51 +1032,145 @@
     renderTimetableUI();
   }
 
-  async function loadTimetable() {
-    if (!userConfig.comciganCode && !userConfig.schoolName) return;
-    const box = document.getElementById('contentBox');
-    box.innerHTML = '<div class="empty">시간표를 불러오는 중입니다...</div>';
+  function getTimetableConfigKey() {
+    return JSON.stringify([userConfig.schoolName, userConfig.comciganCode, userConfig.localCode,
+      userConfig.grade, userConfig.classNum]);
+  }
 
+  function resetTimetableCache() {
+    timetableGeneration++;
+    timetableConfigKey = '';
+    weekCache = {};
+    weekRequests = {};
+    weekErrors = {};
+    selectedWeek = 'current';
+    try { localStorage.removeItem(timetableStorageKey); } catch (_) {}
+  }
+
+  function initializeTimetableCache() {
+    const key = getTimetableConfigKey();
+    if (key === timetableConfigKey) return;
+    timetableGeneration++;
+    timetableConfigKey = key;
+    lastWeekStart = getWeekStart();
+    weekCache = {};
+    weekRequests = {};
+    weekErrors = {};
     try {
-      // 💡 [핵심] school_code와 local_code를 넘겨 동명 학교 충돌 방지
-      const url = `/api/timetable?schoolName=${encodeURIComponent(userConfig.schoolName)}&comciganCode=${userConfig.comciganCode}&localCode=${userConfig.localCode || ''}&grade=${userConfig.grade}&classNum=${userConfig.classNum}`;
-      const res = await fetch(url);
-      const json = await res.json();
-      
-      if (json.error) {
-        box.innerHTML = `<div class="empty">오류 발생: ${json.error}</div>`;
-        return;
+      const saved = JSON.parse(localStorage.getItem(timetableStorageKey) || 'null');
+      if (saved && saved.config === key && saved.weeks) {
+        for (const week of ['current', 'next']) {
+          const start = getWeekStart(week);
+          const entry = saved.weeks[start];
+          if (entry && Array.isArray(entry.data) && entry.data.length === 5 &&
+              Number.isFinite(entry.fetchedAt) && entry.fetchedAt <= Date.now()) {
+            weekCache[start] = entry;
+          }
+        }
       }
-      
-      weekData = json.data;
-      renderTimetableUI();
-    } catch (e) {
-      box.innerHTML = '<div class="empty">시간표를 불러오지 못했습니다.</div>';
+    } catch (_) {}
+  }
+
+  function saveTimetableCache() {
+    const weeks = {};
+    for (const week of ['current', 'next']) {
+      const start = getWeekStart(week);
+      if (weekCache[start]) weeks[start] = weekCache[start];
+    }
+    try {
+      localStorage.setItem(timetableStorageKey, JSON.stringify({ config: timetableConfigKey, weeks }));
+    } catch (_) {}
+  }
+
+  async function requestTimetableWeek(week, start, generation) {
+    weekRequests[start] = true;
+    const params = new URLSearchParams({
+      schoolName: userConfig.schoolName, comciganCode: userConfig.comciganCode || '',
+      grade: userConfig.grade, classNum: userConfig.classNum, week
+    });
+    try {
+      const res = await fetch(`/api/timetable/week?${params}`);
+      const json = await res.json();
+      if (!res.ok || json.error || json.weekStart !== start ||
+          !Array.isArray(json.data) || json.data.length !== 5) {
+        throw new Error(json.error || '시간표를 불러오지 못했습니다.');
+      }
+      if (generation !== timetableGeneration) return;
+      weekCache[start] = { data: json.data, fetchedAt: Date.now() };
+      delete weekErrors[start];
+      saveTimetableCache();
+    } catch (error) {
+      if (generation !== timetableGeneration) return;
+      weekErrors[start] = { message: error.message || '시간표를 불러오지 못했습니다.', attemptedAt: Date.now() };
+    } finally {
+      if (generation === timetableGeneration) {
+        delete weekRequests[start];
+        if (mainTab === 'timetable') renderTimetableUI();
+      }
     }
   }
 
+  function loadTimetable(forceWeek = null) {
+    if (!userConfig.comciganCode && !userConfig.schoolName) return;
+    initializeTimetableCache();
+    for (const week of ['current', 'next']) {
+      if (forceWeek && week !== forceWeek) continue;
+      const start = getWeekStart(week);
+      const entry = weekCache[start];
+      const error = weekErrors[start];
+      if (weekRequests[start]) continue;
+      if (!forceWeek && entry && Date.now() - entry.fetchedAt < timetableCacheAge) continue;
+      if (!forceWeek && error && Date.now() - error.attemptedAt < timetableCacheAge) continue;
+      requestTimetableWeek(week, start, timetableGeneration);
+    }
+    if (mainTab === 'timetable') renderTimetableUI();
+  }
+
+  function retryTimetableWeek() {
+    loadTimetable(selectedWeek);
+  }
+
   function renderTimetableUI() {
-    if (!weekData) return;
+    if (mainTab !== 'timetable') return;
+    updateWeekControls();
     const box = document.getElementById('contentBox');
     const targetDateInfo = getWeekDate(selectedDayIdx);
-
-    const chips = document.querySelectorAll('.weekday-chip');
-    chips.forEach((c, idx) => {
-      c.classList.toggle('active', idx === selectedDayIdx && !isGridView);
-    });
+    document.getElementById('viewTitle').innerText = isGridView
+      ? '주간 전체 시간표' : `${targetDateInfo.display} (${dayNames[selectedDayIdx]}) 시간표`;
+    const start = getWeekStart(selectedWeek);
+    const entry = weekCache[start];
+    const error = weekErrors[start];
+    const notice = document.getElementById('weekNotice');
+    notice.hidden = !(entry && error);
+    notice.innerHTML = entry && error
+      ? '최근 저장된 시간표입니다. <button type="button" class="toggle-btn" onclick="retryTimetableWeek()">다시 시도</button>' : '';
+    if (!entry) {
+      if (!userConfig.comciganCode && !userConfig.schoolName) {
+        box.innerHTML = '<div class="empty">설정에서 학교와 반을 먼저 지정해주세요.</div>';
+      } else if (error) {
+        box.innerHTML = '<div class="empty"><span></span><br><button type="button" class="toggle-btn" onclick="retryTimetableWeek()">다시 시도</button></div>';
+        box.querySelector('span').textContent = error.message;
+      } else {
+        box.innerHTML = '<div class="empty">시간표를 불러오는 중입니다...</div>';
+      }
+      return;
+    }
+    const weekData = entry.data;
 
     if (isGridView) {
       document.getElementById('viewTitle').innerText = '주간 전체 시간표';
       let html = `
         <table class="grid-table">
-          <thead><tr><th>교시</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th></tr></thead>
+        <thead><tr><th>교시</th>${dayNames.map((name, idx) => `<th>${name}<span class="weekday-date">${getWeekDate(idx).short}</span></th>`).join('')}</tr></thead>
           <tbody>
       `;
-      for (let p = 1; p <= 7; p++) {
+      const lastPeriod = Math.max(7, ...weekData.flatMap(day =>
+        day.filter(item => item.changed || item.subject !== '수업 없음').map(item => item.period || 0)));
+      for (let p = 1; p <= lastPeriod; p++) {
         html += `<tr><td style="font-weight:700; color:#64748B;">${p}</td>`;
         for (let d = 0; d < 5; d++) {
-          const item = (weekData[d] && weekData[d][p - 1]) ? weekData[d][p - 1] : null;
-          if (item && item.subject !== '수업 없음') {
+          const item = (weekData[d] || []).find(period => period.period === p);
+          if (item && (item.subject !== '수업 없음' || item.changed)) {
             const rawSub = item.subject != null ? String(item.subject).trim() : '수업 없음';
             const isNum = /^\d+$/.test(rawSub);
             const subTitle = isNum ? `동아리(${rawSub})` : rawSub;
@@ -1121,6 +1293,9 @@
   async function loadMealByDay(dayIdx) {
     const box = document.getElementById('contentBox');
     const targetDateInfo = getWeekDate(dayIdx);
+    const config = getTimetableConfigKey();
+    const stillSelected = () => mainTab === 'meal' && selectedDayIdx === dayIdx &&
+      getTimetableConfigKey() === config;
 
     document.getElementById('viewTitle').innerText = `${targetDateInfo.display} (${dayNames[dayIdx]}) 급식표`;
 
@@ -1140,11 +1315,13 @@
       const url = `/api/meal?officeCode=${userConfig.officeCode}&schoolCode=${userConfig.schoolCode}&schoolName=${encodeURIComponent(userConfig.schoolName)}&ymd=${targetDateInfo.ymd}`;
       const res = await fetch(url);
       const json = await res.json();
+      if (!res.ok || json.error) throw new Error('급식 정보를 불러오지 못했습니다.');
+      if (getTimetableConfigKey() !== config) return;
       const meal = json.data;
       mealCacheByDay[targetDateInfo.ymd] = meal;
-      renderMealCard(meal, targetDateInfo);
+      if (stillSelected()) renderMealCard(meal, targetDateInfo);
     } catch (e) {
-      box.innerHTML = '<div class="empty">급식 정보를 불러오지 못했습니다.</div>';
+      if (stillSelected()) box.innerHTML = '<div class="empty">급식 정보를 불러오지 못했습니다.</div>';
     }
   }
 
@@ -1195,9 +1372,41 @@
     box.innerHTML = html;
   }
 
+  function checkTimetableCalendar() {
+    if (document.hidden) return;
+    updateWeekControls();
+    if (!timetableConfigKey) return;
+    const start = getWeekStart();
+    if (start !== lastWeekStart) {
+      timetableGeneration++;
+      lastWeekStart = start;
+      weekRequests = {};
+      weekErrors = {};
+      selectedWeek = 'current';
+      weekCache = Object.fromEntries([start, getWeekStart('next')]
+        .filter(key => weekCache[key]).map(key => [key, weekCache[key]]));
+      saveTimetableCache();
+      loadTimetable();
+      if (mainTab === 'meal') loadMealByDay(selectedDayIdx);
+      return;
+    }
+    if (mainTab === 'timetable') {
+      const due = ['current', 'next'].some(week => {
+        const key = getWeekStart(week);
+        if (weekRequests[key]) return false;
+        const attemptedAt = weekErrors[key]?.attemptedAt || weekCache[key]?.fetchedAt || 0;
+        return Date.now() - attemptedAt >= timetableCacheAge;
+      });
+      if (due) loadTimetable();
+      else renderTimetableUI();
+    }
+  }
+
   initTheme();
   initToday();
   loadInitialConfig();
+  setInterval(checkTimetableCalendar, 60 * 1000);
+  document.addEventListener('visibilitychange', checkTimetableCalendar);
 </script>
 </body>
 </html>

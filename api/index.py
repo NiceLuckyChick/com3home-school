@@ -1,4 +1,6 @@
 from pathlib import Path
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -32,6 +34,52 @@ def format_teacher_name(name: str) -> str:
     if len(name) == 2 and not name.endswith("*"):
         return name + "*"
     return name
+
+
+KOREA_TIME = timezone(timedelta(hours=9))
+
+
+def week_monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def fetch_school_timetable(school_name: str, school_code: int, week_num: int):
+    # pycomcigan의 week_num은 컴시간 일자 선택의 0, 1에 대응한다.
+    if school_code > 0:
+        return TimeTable(school_name=school_name, school_code=school_code, week_num=week_num)
+    return TimeTable(school_name=school_name, week_num=week_num)
+
+
+def serialize_class_timetable(tt, grade: int, class_num: int):
+    class_schedule = tt.timetable[grade][class_num]
+    week_data = []
+    for day in range(1, 6):
+        day_list = []
+        try:
+            day_periods = class_schedule[day]
+            for item in day_periods:
+                raw_sub = (getattr(item, 'subject', None) or "").strip()
+                teacher_text = format_teacher_name(getattr(item, 'teacher', ''))
+                is_changed = bool(getattr(item, 'replaced', False))
+                original_info = None
+                if is_changed and getattr(item, 'original', None):
+                    orig = item.original
+                    original_info = {
+                        "period": getattr(orig, 'period', 0),
+                        "subject": (getattr(orig, 'subject', None) or "").strip(),
+                        "teacher": format_teacher_name(getattr(orig, 'teacher', ''))
+                    }
+                day_list.append({
+                    "period": getattr(item, 'period', 0),
+                    "subject": raw_sub or "수업 없음",
+                    "teacher": teacher_text,
+                    "changed": is_changed,
+                    "original": original_info
+                })
+        except (KeyError, IndexError):
+            pass
+        week_data.append(day_list)
+    return week_data
 
 @app.get("/api/search-school")
 def search_school(name: str = Query(..., min_length=2)):
@@ -125,56 +173,57 @@ def get_timetable(
     try:
         # pycomcigan 1.5.0+ / 최신 컴시간에서는 row[0](localCode)가 요청마다 동적으로 바뀌는
         # 열 계산용 값으로 쓰이므로, 고유 학교 식별에는 school_code만 전달한다.
-        if sc_code > 0:
-            tt = TimeTable(school_name=target, school_code=sc_code, week_num=0)
-        else:
-            tt = TimeTable(school_name=target, week_num=0)
+        tt = fetch_school_timetable(target, sc_code, 0)
     except Exception as e:
         return {"error": str(e), "data": []}
 
     try:
-        class_schedule = tt.timetable[grade][classNum]
-
-        week_data = []
-        for day in range(1, 6):
-            day_list = []
-            try:
-                day_periods = class_schedule[day]
-                for item in day_periods:
-                    raw_sub = (getattr(item, 'subject', None) or "").strip()
-                    sub_text = raw_sub if raw_sub else "수업 없음"
-                    teacher_text = format_teacher_name(getattr(item, 'teacher', ''))
-                    is_changed = bool(getattr(item, 'replaced', False))
-                    period_num = getattr(item, 'period', 0)
-
-                    original_info = None
-                    if is_changed and hasattr(item, 'original') and item.original:
-                        orig = item.original
-                        orig_sub = (getattr(orig, 'subject', None) or "").strip()
-                        orig_teacher = format_teacher_name(getattr(orig, 'teacher', ''))
-                        original_info = {
-                            "period": getattr(orig, 'period', 0),
-                            "subject": orig_sub,
-                            "teacher": orig_teacher
-                        }
-
-                    day_list.append({
-                        "period": period_num,
-                        "subject": sub_text,
-                        "teacher": teacher_text,
-                        "changed": is_changed,
-                        "original": original_info
-                    })
-            except (KeyError, IndexError):
-                pass
-                
-            week_data.append(day_list)
-
-        return {"source": "live", "data": week_data}
+        return {"source": "live", "data": serialize_class_timetable(tt, grade, classNum)}
     except (KeyError, IndexError):
         return {"error": "해당 학년/반의 시간표를 찾을 수 없습니다.", "data": []}
     except Exception as e:
         return {"error": str(e), "data": []}
+
+
+@app.get("/api/timetable/week")
+def get_timetable_week(
+    schoolName: str = Query(""),
+    comciganCode: str = Query(""),
+    grade: int = Query(..., ge=1),
+    classNum: int = Query(..., ge=1),
+    week: Literal["current", "next"] = Query(...)
+):
+    """달력 주차에 맞는 응답만 반환한다."""
+    monday = week_monday(datetime.now(KOREA_TIME).date())
+    target = monday + timedelta(days=7 if week == "next" else 0)
+    result = {"week": week, "weekStart": target.isoformat(), "data": []}
+    if not schoolName.strip():
+        return {**result, "error": "학교 정보가 없습니다."}
+
+    code = int(comciganCode) if comciganCode.isdigit() else 0
+    # 주말에는 컴시간의 기본 주차가 다음 주로 넘어갈 수 있다.
+    # 응답 시작일을 확인하고, 다음 주 요청에는 기본 주차도 확인한다.
+    indices = (0,) if week == "current" else (1, 0)
+    fetch_failed = False
+    class_missing = False
+    for index in indices:
+        try:
+            tt = fetch_school_timetable(schoolName.strip(), code, index)
+            response_start = date.fromisoformat(str(tt.start_date)[:10])
+            if week_monday(response_start) != target:
+                continue
+            data = serialize_class_timetable(tt, grade, classNum)
+            return {**result, "source": "live", "data": data}
+        except (KeyError, IndexError):
+            class_missing = True
+        except Exception:
+            fetch_failed = True
+
+    if class_missing:
+        return {**result, "error": "해당 학년/반의 시간표를 찾을 수 없습니다."}
+    message = ("시간표를 불러오지 못했습니다." if fetch_failed
+               else "해당 주 시간표가 아직 제공되지 않습니다.")
+    return {**result, "error": message}
 
 @app.get("/api/meal")
 def get_meal(
